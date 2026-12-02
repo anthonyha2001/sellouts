@@ -152,7 +152,8 @@
   const editableDay = i => !locked() && !dayLocked(i);
   // The supervisors' shifts are HR's (owner, 2026-11-19; migration 105): a supervisor (schedule.edit) cannot
   // change them — theirs or another supervisor's. Their rows are shown, greyed out.
-  const supLocked = p => !isHR() && !!p && isSup(p);
+  // HR can lift that lock (owner, 2026-12-02; migration 110): S.supOpen = the switch on the Cashiers tab.
+  const supLocked = p => !isHR() && !S.supOpen && !!p && isSup(p);
   const editableCell = (p, i) => editableDay(i) && !supLocked(p);
   const SUP_MSG = 'Only HR can change the supervisors’ shifts.';
   const weekRel = w => {
@@ -199,10 +200,28 @@
       <div class="filter-row sh-dept-tabs" id="shTabs"></div>
       <div id="shBody"></div>`;
     el('shTabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (!b) return; S.tab = b.dataset.tab; render(); };
+    el('shBody').addEventListener('click', e => { if (e.target.closest('#shSupLock')) return toggleSupOpen(); });
     el('shBody').addEventListener('click', e => { const b = e.target.closest('[data-break]'); if (!b) return; e.stopPropagation(); editBreak(S.staff.find(x => x.id === b.dataset.break)); });
   }
+  // The supervisors' lock (migration 110): null before the migration (the switch is hidden, the lock stays).
+  async function loadSupOpen() {
+    const { data, error } = await sb.from('schedule_settings').select('sup_rows_open').eq('id', 1).maybeSingle();
+    S.supOpen = !!data?.sup_rows_open; S.supSwitch = !error && !!data;
+  }
+  async function toggleSupOpen() {
+    const open = !S.supOpen;
+    if (!(await showConfirm(open
+      ? 'Let the supervisors change the supervisors’ shifts (theirs included), here and on the cashier page?'
+      : 'Lock the supervisors’ shifts again? Only HR will be able to change them.', open ? 'Unlock' : 'Lock'))) return;
+    const { error } = await sb.from('schedule_settings').update({ sup_rows_open: open, updated_at: new Date().toISOString() }).eq('id', 1);
+    if (error) return showToast('Not changed — ' + friendlyError(error), true);
+    S.supOpen = open;
+    logActivity('schedule', open ? 'sup_unlock' : 'sup_lock', { type: 'schedule_settings', id: '1' }, open ? 'Supervisors may now change the supervisors’ shifts' : 'Supervisors’ shifts locked again (HR only)');
+    showToast(open ? 'Supervisors can now edit the supervisors’ shifts.' : 'Supervisors’ shifts locked — HR only.');
+    renderWeek();
+  }
   async function refresh() {
-    await Promise.all([loadStaff(), loadDeptShifts()]);
+    await Promise.all([loadStaff(), loadDeptShifts(), loadSupOpen()]);
     if (!S.missing) await loadWeek();
     render();
   }
@@ -251,6 +270,7 @@
         ${row ? `<span class="sh-undo-btns"><button class="icon-btn" id="shUndo" ${S.undo.length ? '' : 'disabled'} title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button class="icon-btn" id="shRedo" ${S.redo.length ? '' : 'disabled'} title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button></span>` : ''}
         ${row ? `<button class="btn ghost small" id="shCopy" ${S.prev ? '' : 'disabled'} title="${S.prev ? 'Replace this week with last week’s schedule' : 'Last week has no schedule'}">Copy last week</button>
           <button class="btn ghost small sh-empty-btn" id="shEmpty" title="Clear every shift of this week">Empty table</button>
+          ${isHR() && isTills() && S.supSwitch ? `<button class="btn ${S.supOpen ? '' : 'ghost'} small" id="shSupLock" title="${S.supOpen ? 'Supervisors can change the supervisors’ shifts — click to lock them again (HR only)' : 'Only HR changes the supervisors’ shifts — click to let the supervisors edit them'}">${S.supOpen ? 'Supervisors’ shifts: open' : 'Supervisors’ shifts: locked'}</button>` : ''}
           <button class="btn secondary small" id="shPrint">Print</button>
           ${!isPublishable() ? '' : isHR() ? `<button class="btn small" id="shPublish" title="Cashiers and the delivery team see the week on the cashier page">${row.published ? 'Unpublish' : 'Publish'}</button>`
             : !row.published ? `<button class="btn small" id="shSend">${row.submitted_at ? 'Send to HR again' : 'Send to HR'}</button>` : ''}` : ''}

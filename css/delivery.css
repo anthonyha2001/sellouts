@@ -197,6 +197,75 @@
   #panel-delivery .keys-hint,#panel-delivery .btn kbd{display:none}
 }
 
+/* Phone (owner, 2026-12-02): the sub-nav scrolls sideways, the day picker wraps,
+   the quick-entry row stacks into a small form and each order becomes a card. */
+@media (max-width:700px){
+  #panel-delivery .dt-subnav{gap:8px;margin-bottom:12px}
+  #panel-delivery .dt-subnav .filter-row{flex-wrap:nowrap;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  #panel-delivery .dt-subnav .filter-row::-webkit-scrollbar{display:none}
+  #panel-delivery .dt-subnav .filter-row button{flex:none;white-space:nowrap}
+  #panel-delivery .toolbar .btn{flex:1 1 auto}
+  #panel-delivery .card{padding:10px}
+  #panel-delivery .filters{gap:8px}
+  #panel-delivery .filters > label:first-child{flex:1 1 100%}
+  #panel-delivery .daynav{width:100%;flex-wrap:wrap}
+  #panel-delivery #fDay{min-width:0;flex:1 1 0;width:0}
+  #panel-delivery #dayPick{flex:1 1 100%;width:100% !important}
+  #panel-delivery .filters > label:not(:first-child):not(.grow){flex:1 1 40%}
+  #panel-delivery .filters select{width:100%}
+  #panel-delivery .filters .grow{flex:1 1 100%;min-width:0}
+  #panel-delivery .summary{gap:6px 14px;font-size:13px}
+
+  /* orders table -> cards */
+  #panel-delivery #page-orders .table-wrap{overflow:visible;background:transparent;border:0;box-shadow:none}
+  #panel-delivery #page-orders table.tbl,#panel-delivery #page-orders .tbl thead,#panel-delivery #page-orders .tbl tbody{display:block;width:100%}
+  #panel-delivery #page-orders .tbl thead tr:first-child{display:none}
+
+  /* quick entry: a 2-column form */
+  #panel-delivery #page-orders .quick-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px;background:var(--hover);border:1px solid var(--line);border-bottom:2px solid var(--brand);border-radius:var(--radius);margin-bottom:12px}
+  #panel-delivery #page-orders .quick-row td{display:block;padding:0;border:0;background:none;min-width:0}
+  #panel-delivery #page-orders .quick-row td.qplus{display:none}
+  #panel-delivery #page-orders .quick-row td.qcust{grid-column:1 / -1;min-width:0}
+  #panel-delivery #page-orders .quick-row td:nth-child(3){order:1}
+  #panel-delivery #page-orders .quick-row td:nth-child(6){order:2}
+  #panel-delivery #page-orders .quick-row td:nth-child(4){order:3}
+  #panel-delivery #page-orders .quick-row td:nth-child(5){order:4;align-self:center;font-size:13px}
+  #panel-delivery #page-orders .quick-row td:nth-child(7){order:5;grid-column:1 / -1}
+  #panel-delivery #page-orders .quick-row td:nth-child(8){order:6;grid-column:1 / -1}
+  #panel-delivery #page-orders .quick-row td:nth-child(9){order:7}
+  #panel-delivery #page-orders .quick-row td:nth-child(10){order:8}
+  #panel-delivery #page-orders .quick-row input,#panel-delivery #page-orders .quick-row select{width:100%;padding:9px 10px;font-size:16px}
+  #panel-delivery #qDriver{min-width:0}
+  #panel-delivery #qAmount{width:100%}
+  #panel-delivery #page-orders .quick-row .seg{display:flex;width:100%}
+  #panel-delivery #page-orders .quick-row .seg button{flex:1 1 0;padding:9px 4px}
+  #panel-delivery #qPaid,#panel-delivery #qAdd{width:100%;padding:10px}
+
+  /* each order: a card */
+  #panel-delivery #ordersBody tr{display:block}
+  #panel-delivery #ordersBody tr[hidden]{display:none}
+  #panel-delivery #ordersBody tr.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-top:8px}
+  #panel-delivery #ordersBody tr.row td{display:block;padding:0;border:0;background:none !important}
+  #panel-delivery #ordersBody tr.row td.exp{display:none}
+  #panel-delivery #ordersBody tr.row td:nth-child(2){order:1;flex:1 1 calc(100% - 110px);min-width:0;font-size:15px}
+  #panel-delivery #ordersBody tr.row td:nth-child(6){order:2;flex:0 0 auto;min-width:100px;font-weight:700;font-size:15px}
+  #panel-delivery #ordersBody tr.row td:nth-child(3){order:3;font-weight:600}
+  #panel-delivery #ordersBody tr.row td:nth-child(5){order:4;color:var(--muted);flex:1 1 60%;min-width:0}
+  #panel-delivery #ordersBody tr.row td:nth-child(8){order:5;font-size:12.5px;color:var(--muted);white-space:nowrap}
+  #panel-delivery #ordersBody tr.row td:nth-child(4){order:6}
+  #panel-delivery #ordersBody tr.row td:nth-child(7){order:7}
+  #panel-delivery #ordersBody tr.row td:nth-child(9){order:8;margin-left:auto}
+  #panel-delivery #ordersBody tr.row td.actions{order:9}
+  #panel-delivery #ordersBody tr.row.open{border-radius:var(--radius) var(--radius) 0 0;border-bottom:0;background:var(--hover)}
+  #panel-delivery #ordersBody tr.sel{box-shadow:inset 3px 0 0 var(--brand);background:var(--sel)}
+  #panel-delivery #ordersBody tr.sel td:first-child{box-shadow:none}
+  #panel-delivery #ordersBody tr.detail{background:var(--hover);border:1px solid var(--line);border-top:0;border-radius:0 0 var(--radius) var(--radius)}
+  #panel-delivery #ordersBody tr.detail td{display:block;padding:4px 12px 12px;border:0}
+  #panel-delivery #ordersBody tr.detail td:first-child{display:none}
+  #panel-delivery #ordersBody tr.detail .detail-grid{gap:10px 20px}
+  #panel-delivery #ordersBody td.empty{display:block;border:0}
+}
+
 /* Printing a delivery report: only the report is printed. */
 @media print{
   body.printing-delivery .sidebar,body.printing-delivery header.top,body.printing-delivery .toast-stack,

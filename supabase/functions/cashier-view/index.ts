@@ -433,7 +433,10 @@ const handle = async (req: Request): Promise<Response> => {
         const prevOf = (w: string) => { const d = new Date(w + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 7); return d.toISOString().slice(0, 10); };
         const { data: prev } = await db.from('schedule_weeks').select('week_start').eq('week_start', prevOf(week)).maybeSingle();
         const cur = byWeek.get(week);
+        // HR lifted the supervisors' lock (migration 110): their rows are editable here too. False before 110.
+        const { data: supOpen } = await db.rpc('schedule_sup_open');
         return json({
+          sup_open: supOpen === true,
           weeks: weeks.map(w => { const r = byWeek.get(w); return { week_start: w, status: !r ? 'none' : r.published ? 'published' : r.submitted_at ? 'sent' : 'draft', submitted_by: r?.submitted_by ?? null, submitted_at: r?.submitted_at ?? null, last_editor: r?.last_editor ?? null }; }),
           week: cur ? { week_start: week, published: cur.published, submitted_at: cur.submitted_at, submitted_by: cur.submitted_by, last_editor: cur.last_editor, assignments: cur.assignments ?? {} } : null,
           staff: staff ?? [], can_copy: !!prev, requests: reqs ?? [],

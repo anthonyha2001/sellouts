@@ -291,7 +291,8 @@
   // same unpublished week, one cell at a time; "Send to HR", and HR publishes it in the app.
   const draft = { on: false, weeks: [], week: null, staff: [], canCopy: false, w: null, d: 0, busy: false, mode: 'day', p: null };
   const WEEK_NAMES = ['This week', 'Next week', 'In 2 weeks', 'In 3 weeks'];
-  const isSupRow = p => p.position === 'supervisor';   // HR sets the supervisors' shifts (migration 105)
+  // HR sets the supervisors' shifts (migration 105) — unless HR lifted that lock (migration 110: draft.supOpen)
+  const isSupRow = p => p.position === 'supervisor' && !draft.supOpen;
   const STATUS = { none: 'Not started', draft: 'Draft', sent: 'Sent to HR', published: 'Published' };
   async function loadDraft(week) {
     if (!session) return;
@@ -303,7 +304,7 @@
         draft.w = first.week_start;
         if (first.week_start !== r.weeks[0].week_start) r = await ask(draft.w);
       }
-      draft.on = true; draft.weeks = r.weeks; draft.week = r.week; draft.staff = r.staff; draft.canCopy = r.can_copy; draft.requests = r.requests || [];
+      draft.on = true; draft.weeks = r.weeks; draft.week = r.week; draft.staff = r.staff; draft.canCopy = r.can_copy; draft.requests = r.requests || []; draft.supOpen = !!r.sup_open;
       renderDraft();
     } catch (err) { draft.on = false; $('cpDraft').innerHTML = ''; }
   }
@@ -425,7 +426,7 @@
       const everyone = [...sups, ...cash];
       if (!draft.p || !everyone.some(p => p.id === draft.p)) draft.p = everyone[0]?.id || null;
       const modes = `<div class="cp-dr-modes">${[['day', 'By day'], ['person', 'By person']].map(([v, l]) => `<button type="button" data-dmode="${v}" class="${draft.mode === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-      const note = `<p class="muted-note cp-dr-note">${info.status === 'sent' ? `Sent to HR by ${esc(info.submitted_by || '')} — you can still change it until HR publishes it.` : 'Draft — staff cannot see it yet.'} The supervisors’ shifts are set by HR.${wk.last_editor ? ` Last change by ${esc(wk.last_editor)}.` : ''}</p>`;
+      const note = `<p class="muted-note cp-dr-note">${info.status === 'sent' ? `Sent to HR by ${esc(info.submitted_by || '')} — you can still change it until HR publishes it.` : 'Draft — staff cannot see it yet.'}${draft.supOpen ? '' : ' The supervisors’ shifts are set by HR.'}${wk.last_editor ? ` Last change by ${esc(wk.last_editor)}.` : ''}</p>`;
       const send = `<div class="cp-dr-send"><button type="button" class="btn" id="cpDraftSend">${info.status === 'sent' ? 'Send to HR again' : 'Send to HR'}</button>
           <span class="muted-note">HR reviews it and publishes it to everyone.</span></div>`;
       if (draft.mode === 'person') {
