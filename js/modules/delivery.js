@@ -22,6 +22,9 @@ const OLD_LOCAL_KEY = 'supermarket_delivery_tracker_v1';
 const panel = document.getElementById('panel-delivery');
 
 let db = {customers:[], drivers:[], orders:[], areas:[...DEFAULT_AREAS], currency:'$'};
+// Days a manager opened for editing (owner, 2026-11-28; migration 109, table dt_open_days): the delivery team
+// may create / edit / delete the orders of these days as they do today's. day 'YYYY-MM-DD' -> {by, at}
+let openDays = new Map();
 function loadLast(){ try{ return JSON.parse(localStorage.getItem('dt_last')) || {}; }catch(e){ return {}; } }
 db.last = Object.assign({platform:'WhatsApp', payment:'Cash', driverId:'', vehicle:'Motorcycle'}, loadLast());
 
@@ -126,9 +129,16 @@ async function loadAll(){
   if(st.error) throw st.error;
   const put = (k, rows) => { db[k] = rows.map(TBL[k].from); snap[k] = new Map(db[k].map(x => [x.id, JSON.stringify(TBL[k].to(x))])); };
   put('drivers', d); put('customers', c); put('orders', o);
+  await loadOpenDays();
   const v = st.data?.value || {};
   db.areas = v.areas || [...DEFAULT_AREAS]; db.currency = v.currency || '$';
   snapSettings = st.data ? settingsJSON() : '';
+}
+// Before migration 109 the table is not there: no day is open (the old rule, today only).
+async function loadOpenDays(){
+  const {data, error} = await sb.from('dt_open_days').select('day, opened_by, opened_at');
+  if(error){ openDays = new Map(); return; }
+  openDays = new Map((data || []).map(r => [r.day, {by:r.opened_by, at:r.opened_at}]));
 }
 async function reloadFromServer(){
   try{
@@ -169,6 +179,11 @@ function subscribeRealtime(){
   ch.on('postgres_changes', {event:'*', schema:'public', table:'dt_settings'}, p => {
     const v = p.new && p.new.value; if(!v) return;
     db.areas = v.areas || db.areas; db.currency = v.currency || db.currency; snapSettings = settingsJSON(); scheduleRender();
+  });
+  ch.on('postgres_changes', {event:'*', schema:'public', table:'dt_open_days'}, p => {
+    if(p.eventType === 'DELETE'){ if(p.old?.day) openDays.delete(p.old.day); }
+    else if(p.new?.day) openDays.set(p.new.day, {by:p.new.opened_by, at:p.new.opened_at});
+    scheduleRender();
   });
   ch.subscribe();
 }
@@ -347,11 +362,14 @@ $('#dtNav').addEventListener('click', e => { const b = e.target.closest('button'
 /* ---------- permission rules (UI only; RLS + the dt_orders_guard trigger enforce them) ---------- */
 // window.can = the app-wide permission check (js/core/permissions.js); this local \`can\` shadows it here.
 const perm = (...p) => window.can(...p);
+// today (Beirut), or a day a manager opened for editing (owner, 2026-11-28)
+const dayEditable = d => d === today() || openDays.has(d);
 const can = {
-  // Same rule as editing (owner, 2026-10-01): the delivery team can delete orders dated today.
-  deleteOrder: o => perm('delivery.manage') || (perm('delivery.orders') && !!o && o.date === today()),
-  // delivery.manage: any order; delivery.orders: only orders dated today (Beirut); others: none.
-  editOrder: o => perm('delivery.manage') || (perm('delivery.orders') && o.date === today()),
+  // Same rule as editing (owner, 2026-10-01): the delivery team can delete orders dated today (or on an open day).
+  deleteOrder: o => perm('delivery.manage') || (perm('delivery.orders') && !!o && dayEditable(o.date)),
+  // delivery.manage: any order; delivery.orders: only orders dated today (Beirut) or on an open day; others: none.
+  editOrder: o => perm('delivery.manage') || (perm('delivery.orders') && dayEditable(o.date)),
+  openDay: () => perm('delivery.manage'),
   createOrder: () => perm('delivery.orders', 'delivery.manage'),
   markPaid: () => perm('delivery.settle'),
   manageCustomers: () => perm('delivery.customers'),
@@ -372,13 +390,49 @@ const fIds = {day:'#fDay', driver:'#fDriver', status:'#fStatus', pay:'#fPay', pl
 Object.entries(fIds).forEach(([k,sel]) => $(sel).addEventListener('input', e => { OF[k] = e.target.value; renderOrders(); }));
 let orderIds = [], selId = null, flashId = null;
 const openIds = new Set();
-function dayList(){ const s = new Set(db.orders.map(o => o.date)); s.add(today()); return [...s].sort().reverse(); }
+// the days with orders, today, and the day shown (a date picked with no orders yet: owner, 2026-12-02)
+function dayList(){ const s = new Set(db.orders.map(o => o.date)); s.add(today()); if(OF.day) s.add(OF.day); return [...s].sort().reverse(); }
 function dayLabel(d){
   if(d === today()) return 'Today';
   if(d === addDays(today(), -1)) return 'Yesterday';
   return new Date(d+'T00:00:00').toLocaleDateString('en-GB', {weekday:'short', day:'2-digit', month:'2-digit', year:'numeric'});
 }
 function goDay(d){ OF.day = d; OF.q = ''; renderOrders(); }
+// A new order goes on the day shown (adding a forgotten order) when the person may edit that day: a manager on any
+// day (owner, 2026-12-02), the delivery team on a day opened for editing. Otherwise (or while searching): today.
+function newOrderDate(){
+  const d = OF.day;
+  if(OF.q.trim() || !d || d === today()) return today();
+  return perm('delivery.manage') || openDays.has(d) ? d : today();
+}
+// The manager's button (owner, 2026-11-28): open the day shown for editing by the delivery team, or lock it again.
+function renderDayOpenBtn(){
+  const b = $('#dayOpenBtn'); if(!b) return;
+  const d = OF.day, show = can.openDay() && !OF.q.trim() && d !== today();
+  b.hidden = !show; if(!show) return;
+  const open = openDays.has(d);
+  b.className = 'btn' + (open ? ' primary' : '');
+  b.innerHTML = open ? `${ic('check')} Open for editing — lock this day` : `${ic('edit')} Allow editing this day`;
+  b.title = open ? `The delivery team can add, edit and delete the orders of ${dayLabel(d)}. Click to lock the day again.`
+    : `Let the delivery team add, edit and delete the orders of ${dayLabel(d)}, until you lock it again.`;
+}
+async function toggleOpenDay(){
+  const d = OF.day; if(!can.openDay() || d === today()) return;
+  const open = openDays.has(d), label = dayLabel(d);
+  if(!(await uiConfirm(open ? `Lock ${label} again? The delivery team will no longer be able to change its orders.`
+      : `Allow the delivery team to add, edit and delete the orders of ${label}?\n\nIt stays open until you lock it again.`,
+      {title: open ? 'Lock this day' : 'Allow editing this day', ok: open ? 'Lock' : 'Allow editing', icon: open ? 'alert' : 'edit'}))) return;
+  const {error} = open ? await sb.from('dt_open_days').delete().eq('day', d) : await sb.from('dt_open_days').insert({day:d});
+  if(error){
+    console.error(error);
+    return uiAlert(/dt_open_days/.test(error.message || '') && /not find|does not exist/i.test(error.message || '')
+      ? 'This needs migration 109_delivery_open_days.sql to be run in Supabase first.' : friendlyError(error), {title:'Could not change the day', icon:'alert'});
+  }
+  if(open) openDays.delete(d); else openDays.set(d, {by:null, at:new Date().toISOString()});
+  logActivity('delivery', open ? 'day_lock' : 'day_open', {type:'day', id:d}, open ? `Locked ${d} again for the delivery team` : `Opened ${d} for editing by the delivery team`);
+  toast(open ? `${label} is locked again` : `${label} is open for editing`);
+  renderOrders();
+}
 function shiftDay(step){ // step +1 = newer, -1 = older (only days that have orders)
   const L = dayList(); let i = L.indexOf(OF.day); if(i < 0) i = 0;
   goDay(L[Math.max(0, Math.min(L.length-1, i - step))]);
@@ -386,6 +440,8 @@ function shiftDay(step){ // step +1 = newer, -1 = older (only days that have ord
 $('#dayPrev').onclick = () => shiftDay(-1);
 $('#dayNext').onclick = () => shiftDay(1);
 $('#dayToday').onclick = () => goDay(today());
+$('#dayPick').addEventListener('change', e => { if(e.target.value) goDay(e.target.value); });
+$('#dayOpenBtn').onclick = toggleOpenDay;
 
 function filteredOrders(){
   const q = OF.q.trim().toLowerCase(), qd = normPhone(q);
@@ -404,6 +460,8 @@ function renderOrders(){
   db.orders.forEach(o => { const c = counts[o.date] || (counts[o.date] = {n:0, t:0}); c.n++; c.t += +o.amount||0; });
   $('#fDay').innerHTML = options(dayList().map(d => [d, `${dayLabel(d)} — ${counts[d]?.n || 0} orders · ${money(counts[d]?.t || 0)}`]), OF.day);
   $('#fDay').disabled = !!OF.q.trim();
+  $('#dayPick').value = OF.day; $('#dayPick').disabled = !!OF.q.trim();
+  renderDayOpenBtn();
   $('#fDriver').innerHTML = options(db.drivers.map(d => [d.id,d.name]), OF.driver, 'All drivers');
   $('#fPay').innerHTML = options(PAYMENTS, OF.pay, 'All');
   $('#fPlat').innerHTML = options(PLATFORMS, OF.plat, 'All');
@@ -412,7 +470,7 @@ function renderOrders(){
   const list = filteredOrders();
   const total = list.reduce((s,o) => s + (+o.amount||0), 0);
   const unpaid = list.filter(o => !o.paid);
-  $('#ordersSummary').innerHTML = `${OF.q.trim() ? `<span>${ic('search')} <b>Searching all days</b></span>` : `<span><b>${esc(dayLabel(OF.day))}</b></span>`}<span><b>${list.length}</b> orders</span><span>Total <b>${money(total)}</b></span><span>AOV <b>${money(list.length ? total/list.length : 0)}</b></span><span>Unpaid <b style="color:var(--red)">${unpaid.length} · ${money(unpaid.reduce((s,o)=>s+(+o.amount||0),0))}</b></span>`;
+  $('#ordersSummary').innerHTML = `${OF.q.trim() ? `<span>${ic('search')} <b>Searching all days</b></span>` : `<span><b>${esc(dayLabel(OF.day))}</b>${OF.day !== today() && openDays.has(OF.day) ? ` <span class="tag" style="color:var(--green,#15803d)" title="A manager opened this day: the delivery team can add, edit and delete its orders">${ic('edit')} Open for editing</span>` : ''}</span>`}<span><b>${list.length}</b> orders</span><span>Total <b>${money(total)}</b></span><span>AOV <b>${money(list.length ? total/list.length : 0)}</b></span><span>Unpaid <b style="color:var(--red)">${unpaid.length} · ${money(unpaid.reduce((s,o)=>s+(+o.amount||0),0))}</b></span>${can.createOrder() && newOrderDate() !== today() ? `<span class="tag" style="color:var(--amber,#b45309)" title="Orders added now (quick entry or New order) are dated this day, not today">${ic('plus')} New orders go on <b>${esc(dayLabel(newOrderDate()))}</b></span>` : ''}`;
   $('#ordersBody').innerHTML = list.length ? list.map(o => `
     <tr class="row ${o.id===selId?'sel':''} ${openIds.has(o.id)?'open':''} ${o.id===flashId?'flash':''}" data-id="${o.id}">
       <td class="exp">${ic('right')}</td>
@@ -495,7 +553,7 @@ function openOrder(o){
   if(!db.drivers.length) return noDrivers();
   editingOrder = o || null;
   refreshLists();
-  $('#orderTitle').textContent = o ? 'Edit order' : 'New order';
+  $('#orderTitle').textContent = o ? 'Edit order' : newOrderDate() !== today() ? `New order — ${dayLabel(newOrderDate())}` : 'New order';
   oForm.driverId.innerHTML = options(db.drivers.map(d => [d.id,d.name]), o?.driverId, 'Choose driver…');
   oForm.platform.innerHTML = options(PLATFORMS, o?.platform || 'WhatsApp');
   oForm.payment.innerHTML = options(PAYMENTS, o?.payment || 'Cash');
@@ -558,7 +616,7 @@ oForm.addEventListener('submit', e => {
   const wasPaid = !!o.paid;
   const before = editingOrder ? {...editingOrder} : null;
   Object.assign(o, {
-    date: editingOrder ? editingOrder.date : today(), driverId: oForm.driverId.value, amount: Math.round(parseFloat(oForm.amount.value)*100)/100,
+    date: editingOrder ? editingOrder.date : newOrderDate(), driverId: oForm.driverId.value, amount: Math.round(parseFloat(oForm.amount.value)*100)/100,
     platform: oForm.platform.value, payment: oForm.payment.value, vehicle: oForm.vehicle.value, paid: oForm.paid.checked, note: oForm.note.value.trim()
   });
   if(c) Object.assign(o, {customerId:c.id, cName:c.name, cPhone:c.phone, cArea:c.area, cAddress:c.address});
@@ -1224,7 +1282,7 @@ function quickSave(){
   if(!c) return bad(qCust, qCust.value ? 'Customer not found — pick from the list' : 'Type a customer');
   if(!qDriver.value) return bad(qDriver, 'Choose a driver (keys 1–9)');
   if(!(amt > 0)) return bad(qAmount, 'Enter the amount');
-  const o = {id:uid(), created:Date.now(), date:today(), driverId:qDriver.value, amount:Math.round(amt*100)/100,
+  const o = {id:uid(), created:Date.now(), date:newOrderDate(), driverId:qDriver.value, amount:Math.round(amt*100)/100,
     platform:db.last.platform, payment:db.last.payment, vehicle:vehOf(db.last.vehicle), paid:qIsPaid, paidAt:qIsPaid ? today() : '', note:'',
     customerId:c.id, cName:c.name, cPhone:c.phone, cArea:c.area, cAddress:c.address};
   db.orders.push(o); db.last.driverId = o.driverId; save();

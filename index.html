@@ -700,6 +700,7 @@
     <section class="page" id="page-orders" hidden>
       <div class="toolbar">
         <h2>Orders</h2><div class="spacer"></div>
+        <button type="button" class="btn" id="dayOpenBtn" hidden></button>
         <button class="btn primary" id="newOrderBtn"><i data-ic="plus"></i> New order</button>
       </div>
       <div class="card filters">
@@ -709,6 +710,7 @@
             <select id="fDay"></select>
             <button type="button" class="btn sm" id="dayNext" title="Next day"><i data-ic="right"></i></button>
             <button type="button" class="btn sm" id="dayToday" title="Back to today">Today</button>
+            <input type="date" id="dayPick" title="Go to any date (to add or remove its orders)" aria-label="Go to a date" style="width:auto">
           </div>
         </label>
         <label>Driver<select id="fDriver"></select></label>
