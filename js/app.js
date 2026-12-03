@@ -1383,6 +1383,7 @@ const PAGES = {
   promotions:  { eyebrow: 'Builder', title: 'Promotions', sub: 'Look up items by code, build a flyer, and export it when it’s ready.' },
   vendors:     { eyebrow: 'Suppliers', title: 'Vendors', sub: 'Salesmen, order days, deliveries and receiving.' },
   toolcheck:   { eyebrow: 'Tools', title: 'Sell-out & promotion check', sub: 'The promotion list of the system against the sell-outs and promotions in the app: what is missing.' },
+  produce:     { eyebrow: 'Tools', title: 'Produce pricing', sub: 'Enter the code, see the price now, type the new one.' },
   pricecheck:  { eyebrow: 'Store floor', title: 'Price check', sub: 'Scan an item and see its price in the system; compare it with the shelf tag.' },
   warehouse:   { eyebrow: 'Receiving', title: 'Warehouse', sub: 'Who is coming to the receiving warehouse, and when it is open.' },
   stockcontrol: { eyebrow: 'Suppliers', title: 'Stock control', sub: 'What is running low, what sells more or less than it used to, what was bought big, and what is overstocked.' },
@@ -1415,7 +1416,7 @@ const PAGES = {
 const NAV_GROUPS = {
   cashgroup:  { label: 'Cash',  members: [['cash', 'Cash differences'], ['cashcount', 'Cash count'], ['cashnotify', 'Notifications']] },
   people:     { label: 'Staff', members: [['staff', 'Staff'], ['schedule', 'Staff schedule'], ['users', 'Users']] },
-  toolsgroup: { label: 'Tools', members: [['tools', 'PDF / photo to Excel'], ['toolcheck', 'Sell-out & promotion check'], ['labels', 'Shelf labels'], ['pricecheck', 'Price check'], ['scanperf', 'Performance by scan']] },
+  toolsgroup: { label: 'Tools', members: [['tools', 'PDF / photo to Excel'], ['toolcheck', 'Sell-out & promotion check'], ['labels', 'Shelf labels'], ['pricecheck', 'Price check'], ['produce', 'Produce pricing'], ['scanperf', 'Performance by scan']] },
 };
 const groupLast = {};
 const groupOfTab = name => Object.keys(NAV_GROUPS).find(g => NAV_GROUPS[g].members.some(m => m[0] === name)) || null;
@@ -1458,6 +1459,7 @@ function switchTab(name, sub) {
   if (name === 'expiries' && window.Expiries) Expiries.show();
   if (name === 'toolcheck' && window.Reconcile) { const box = document.getElementById('panel-toolcheck'); if (box && !box.dataset.mounted) { box.dataset.mounted = '1'; Reconcile.mount(box); } }
   if (name === 'pricecheck' && window.PriceCheck) PriceCheck.show();
+  if (name === 'produce' && window.Produce) Produce.show();
   if (name === 'competitors' && window.Competitors) Competitors.show();
   if (name === 'customers' && window.Customers) Customers.show();
   if (name === 'pts' && window.PTs) PTs.show();

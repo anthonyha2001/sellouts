@@ -3727,3 +3727,6 @@ tr.sc-det > td{background:var(--paper);padding:14px 16px !important;white-space:
 .nt-table{width:100%;} .nt-table th,.nt-table td{white-space:nowrap;}
 .nt-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:0;background:var(--ink-faint);}
 .nt-dot.ok{background:#1a9d5a;} .nt-dot.warn{background:var(--gold);} .nt-dot.bad{background:var(--brick);}
+
+/* Produce pricing */
+.pp-sheet{width:100%;border-collapse:collapse}.pp-sheet th,.pp-sheet td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}.pp-sheet .num{text-align:right}
