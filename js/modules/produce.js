@@ -1,5 +1,5 @@
 /* Produce pricing (owner, 2026-12-03): type a code, its price now comes live (only when the code changed), type the new
-   price. Enter: code -> price; price -> confirm; again -> next row. The change in %, the same code twice with different
+   price. Enter: code -> price; price -> next row (a new one at the end). The change in %, the same code twice with different
    prices flagged. Saved (one shared sheet, migration 111; also kept on this device), exported as Code + New price.
    Public API: window.Produce = { show }. */
 (function () {
@@ -27,7 +27,7 @@
         <button class="btn ghost" id="ppClear">New sheet</button><span class="muted-note" id="ppStatus"></span><span class="muted-note" id="ppDup"></span></div>
       <div class="items-scroll"><table class="pp-sheet"><thead><tr><th>#</th><th>Code</th><th>Item</th><th class="num">Price now</th><th>New price</th><th class="num">Change</th><th></th></tr></thead>
       <tbody id="ppBody"></tbody></table></div>
-      <p class="muted-note" style="margin:8px 0 0;">Enter: code → new price → confirm → next row.</p></div>`;
+      <p class="muted-note" style="margin:8px 0 0;">Enter: code → new price → next row.</p></div>`;
     document.getElementById('ppSave').onclick = save;
     document.getElementById('ppXls').onclick = exportXls;
     document.getElementById('ppClear').onclick = async () => {
@@ -37,7 +37,7 @@
     const body = document.getElementById('ppBody');
     body.addEventListener('keydown', onKey);
     body.addEventListener('input', e => { const t = e.target, r = rows[+t.closest('tr').dataset.i]; if (!r) return;
-      if (t.dataset.f === 'price') { r.price = t.value; t.dataset.ok = ''; paintRow(+t.closest('tr').dataset.i); dups(); } else { Object.assign(r, blank(), { code: t.value.trim() }); paintRow(+t.closest('tr').dataset.i); dups(); } keep(); });
+      if (t.dataset.f === 'price') { r.price = t.value; paintRow(+t.closest('tr').dataset.i); dups(); } else { Object.assign(r, blank(), { code: t.value.trim() }); paintRow(+t.closest('tr').dataset.i); dups(); } keep(); });
     body.addEventListener('change', e => { if (e.target.dataset.f === 'code') lookup(+e.target.closest('tr').dataset.i); });
     body.addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (!b) return;
       rows.splice(+b.dataset.del, 1); if (!rows.length) rows.push(blank()); keep(); paint(); });
@@ -92,8 +92,7 @@
     if (e.key !== 'Enter') { e.preventDefault(); focus(i + (e.key === 'ArrowDown' ? 1 : -1), f); return; }
     e.preventDefault();
     if (f === 'code') { lookup(i); focus(i, 'price'); return; }
-    if (!t.dataset.ok) { t.dataset.ok = '1'; paintRow(i); return; }   // 2nd Enter: the price is confirmed
-    if (i === rows.length - 1) { rows.push(blank()); keep(); paint(); }  // 3rd Enter: the next row
+    if (i === rows.length - 1) { rows.push(blank()); keep(); paint(); }  // Enter on the price: the next row
     focus(i + 1, 'code');
   }
   async function save() {
