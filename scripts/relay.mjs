@@ -14,6 +14,8 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { Resolver } from 'node:dns';
+import { get as httpsGet } from 'node:https';
 import pg from 'pg';
 
 const PORT = 8787, TARGET = 'https://dashboard.lavaleursupermarche.com', PREFIX = '/api/lavaleur/';
@@ -45,7 +47,7 @@ const server = createServer(async (req, res) => {
     const body = Buffer.from(await r.arrayBuffer());
     res.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'application/octet-stream' }).end(body);
     served++;
-    if (r.status >= 400 && r.status !== 401 && r.status !== 404 && r.status !== 422) log('dashboard answered', r.status, req.method, req.url.slice(0, 80));
+    if (r.status >= 400) log('dashboard answered', r.status, req.method, req.url.slice(0, 80), r.status === 401 || r.url.includes('/auth/') ? body.toString('utf8').slice(0, 160) : '');
   } catch (e) { failed++; log('forward failed', req.method, req.url.slice(0, 80), e.message); res.writeHead(502).end('relay: ' + e.message); }
 });
 server.listen(PORT, '127.0.0.1', () => log('relay listening on 127.0.0.1:' + PORT));
@@ -63,33 +65,48 @@ async function publish(url) {
 }
 
 /* ---------------- the tunnel ---------------- */
-let tunnel = null, url = '', bad = 0;
+// gen: each tunnel started gets a number; a timer or answer from an older one is ignored. live: the address is published
+// (health checks only run then — checking a brand-new tunnel failed and restarted it in a loop, 2026-12-10).
+let tunnel = null, url = '', bad = 0, gen = 0, live = false, waitTimer = null;
 function startTunnel() {
-  url = ''; bad = 0;
+  const g = ++gen; url = ''; bad = 0; live = false; clearTimeout(waitTimer);
   tunnel = spawn(CLOUDFLARED, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
   const scan = d => {
-    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(d));
-    // a new quick-tunnel name needs a little while to exist: asking too early makes Windows remember "no such name"
-    if (m && !url) { url = m[0]; log('tunnel', url); setTimeout(() => check(true), 25000); }
+    if (g !== gen) return;
+    const s = String(d);
+    // the tunnel's own address (cloudflared also prints https://api.trycloudflare.com in its error messages: not ours)
+    const m = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/.exec(s);
+    if (m && !url) {
+      url = m[0]; log('tunnel', url);
+      // no "registered" within 90 s: start a new one
+      waitTimer = setTimeout(() => { if (g === gen && !live && tunnel) { log('tunnel never registered: restarting'); tunnel.kill(); } }, 90000);
+    }
+    // Cloudflare confirms the tunnel is connected: publish (a few seconds for its name to spread)
+    if (url && !live && /Registered tunnel connection/.test(s)) { live = true; setTimeout(() => { if (g === gen) publish(url).catch(e => log('publish failed', e.message)); }, 5000); }
   };
   tunnel.stdout.on('data', scan); tunnel.stderr.on('data', scan);
-  tunnel.on('exit', code => { log('tunnel stopped (' + code + '): starting again in 10 s'); tunnel = null; setTimeout(startTunnel, 10000); });
+  const me = tunnel;
+  me.on('exit', code => { if (tunnel !== me) return; log('tunnel stopped (' + code + '): starting again in 15 s'); tunnel = null; live = false; setTimeout(startTunnel, 15000); });
 }
-// through the tunnel and back: publish the address once it answers; a tunnel dead 3 times in a row is restarted
-async function check(first = false) {
-  if (!url) return;
-  try {
-    const r = await fetch(url + '/relay-health', { headers: { 'x-relay-key': KEY }, signal: AbortSignal.timeout(20000) });
-    if (r.status !== 200) throw new Error('status ' + r.status);
-    bad = 0;
-    if (first) await publish(url); else await db.query('update public.app_relay set seen_at = now() where id = 1 and url = $1', [url]);
-  } catch (e) {
-    bad++; log('tunnel check failed (' + bad + '):', e.message, e.cause?.code || e.cause?.message || '');
-    if (first && bad < 12) return setTimeout(() => check(true), 15000);   // a new quick tunnel can take a little while to answer
+// The tunnel's name looked up through Cloudflare's public DNS, not Windows (which remembers "no such name" for a while).
+const resolver = new Resolver(); resolver.setServers(['1.1.1.1', '8.8.8.8']);
+const lookup = (host, opts, cb) => resolver.resolve4(host, (e, a) => e ? cb(e) : opts && opts.all ? cb(null, a.map(x => ({ address: x, family: 4 }))) : cb(null, a[0], 4));
+const health = u => new Promise((ok, no) => {
+  const q = httpsGet(u + '/relay-health', { headers: { 'x-relay-key': KEY }, lookup, timeout: 20000 }, r => { r.resume(); r.statusCode === 200 ? ok() : no(new Error('status ' + r.statusCode)); });
+  q.on('timeout', () => q.destroy(new Error('timeout'))); q.on('error', no);
+});
+// through the tunnel and back, every 2 minutes once published: check in (seen_at); 3 failures in a row = a new tunnel
+async function check() {
+  const g = gen, u = url;
+  if (!live || !u) return;
+  try { await health(u); if (g !== gen) return; bad = 0; await db.query('update public.app_relay set seen_at = now() where id = 1 and url = $1', [u]); }
+  catch (e) {
+    if (g !== gen) return;
+    bad++; log('tunnel check failed (' + bad + '):', e.message, e.code || '');
     if (bad >= 3 && tunnel) { log('restarting the tunnel'); tunnel.kill(); }
   }
 }
-setInterval(() => { check(false); if (served || failed) { log(`forwarded ${served}, failed ${failed} in the last 2 min`); served = failed = 0; } }, 120000);
+setInterval(() => { check(); if (served || failed) { log(`forwarded ${served}, failed ${failed} in the last 2 min`); served = failed = 0; } }, 120000);
 
 await ensureTable();
 startTunnel();
