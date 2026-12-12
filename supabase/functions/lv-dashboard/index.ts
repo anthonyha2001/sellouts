@@ -747,6 +747,8 @@ async function supplierCatalog() {
 // units per branch, not a transaction count. One day (today by default) and the day before it, in one summary call
 // each around the cache; today may be a few minutes old.
 const BRANCHES = ['Ajaltoun', 'Mazraat Yachouh', 'Beit El Kikko', 'Achrafieh', 'Zalka'];
+// Promotions › Branches: whether the price checker answers several branches in one call (found on the first read)
+let multiForm: 'unknown' | 'comma' | 'repeat' | 'none' = 'unknown';
 async function branchSales(dayIn?: string) {
   const today = beirutToday(), day = isDay(dayIn) && String(dayIn) <= today ? String(dayIn) : today, prev = plusDays(day, -1);
   const read = async (d: string) => {
@@ -3218,19 +3220,46 @@ const handle = async (req: Request): Promise<Response> => {
         const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
         return hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
       };
-      for (let i = 0; i < codes.length; i += 2) {   // 2 items x 5 branches at once: the dashboard answered errors under more load (2026-12-12)
-        await Promise.all(codes.slice(i, i + 2).map(async c => {
+      const hitQty = (br: unknown, c: string): number | null => {
+        const rows = (Object.values(br as Record<string, unknown[]>).flat() as Record<string, unknown>[]);
+        const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
+        return hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
+      };
+      // Faster (owner, 2026-12-12: "it is taking too long"): ONE price check for the 5 branches, when the dashboard takes
+      // several branches in one call (tried once: "a,b,c" then repeated branches=; remembered); a branch missing or answering
+      // an error is then read on its own. If neither form works, one call per branch as before.
+      const many = async (c: string): Promise<Record<string, unknown> | null> => {
+        let answered = false;   // decided "not supported" only from real answers, never from a failed call
+        for (const form of multiForm === 'unknown' ? ['comma', 'repeat'] as const : multiForm === 'none' ? [] : [multiForm]) {
+          const p = new URLSearchParams({ search: c, year: year() });
+          if (form === 'comma') p.set('branches', BRANCHES.join(',')); else BRANCHES.forEach(b => p.append('branches', b));
+          try {
+            const d = await dash(`/item-price-checker?${p}`) as Record<string, unknown>;
+            const brs = (d.branches as Record<string, unknown>) || {};
+            answered = true;
+            if (BRANCHES.filter(b => brs[b] !== undefined).length >= 2) { multiForm = form; return brs; }
+          } catch (e) { console.warn('branch stock multi', form, e); }
+        }
+        if (multiForm === 'unknown' && answered) multiForm = 'none';
+        return null;
+      };
+      const one = async (c: string, b: string, row: Record<string, number | null>) => {
+        for (let t = 0; t < 3; t++) {
+          try { row[b] = await readOne(c, b); return; }
+          catch (e) { if (t === 2) { console.warn('branch stock', c, b, e); row[b] = null; (failed[c] = failed[c] || []).push(b); } else await new Promise(r => setTimeout(r, 400 * (t + 1))); }
+        }
+      };
+      const step = multiForm === 'none' ? 2 : 5;   // 1 call per item: 5 items at once; 5 calls per item: 2 at once
+      for (let i = 0; i < codes.length; i += step) {
+        await Promise.all(codes.slice(i, i + step).map(async c => {
           const row: Record<string, number | null> = {};
-          await Promise.all(BRANCHES.map(async b => {
-            for (let t = 0; t < 3; t++) {
-              try { row[b] = await readOne(c, b); return; }
-              catch (e) { if (t === 2) { console.warn('branch stock', c, b, e); row[b] = null; (failed[c] = failed[c] || []).push(b); } else await new Promise(r => setTimeout(r, 400 * (t + 1))); }
-            }
-          }));
+          const brs = await many(c);
+          const left = BRANCHES.filter(b => { const v = brs?.[b]; if (v === undefined || v === null || typeof v === 'string') return true; row[b] = hitQty(v, c); return false; });
+          await Promise.all(left.map(b => one(c, b, row)));
           out[c] = row;
         }));
       }
-      return json({ branches: BRANCHES, stock: out, failed });
+      return json({ branches: BRANCHES, stock: out, failed, multi: multiForm });
     }
     if (body.action === 'item_search') {
       const q = String(body.search ?? '').trim();

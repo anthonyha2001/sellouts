@@ -1,7 +1,7 @@
 /* ============================================================
    Promotions › Branches (owner, 2026-12-12): the stock of each item of the promotion in every branch
    (Ajaltoun, Mazraat Yachouh, Beit El Kikko, Achrafieh, Zalka) and the total, live from the system
-   (lv-dashboard 'branch_stock': the price checker, one branch per read). Read 20 items at a time, the table
+   (lv-dashboard 'branch_stock': the price checker, one branch per read). Read 4 items per call, 3 calls at a time, the table
    fills in as the answers come; kept 10 minutes (Refresh reads again). 0 or less = red; a search box,
    "Out of stock somewhere" filter, sort by any column, Excel export.
    Public API: window.PromoBranches = { render(container, promo, rows) }.
@@ -10,7 +10,7 @@
   const esc = escapeHtml;
   const BRANCHES = ['Ajaltoun', 'Mazraat Yachouh', 'Beit El Kikko', 'Achrafieh', 'Zalka'];
   const SHORT = { 'Ajaltoun': 'Ajaltoun', 'Mazraat Yachouh': 'Mazraat Y.', 'Beit El Kikko': 'Beit El Kikko', 'Achrafieh': 'Achrafieh', 'Zalka': 'Zalka' };
-  const TTL = 10 * 60e3, CHUNK = 20;
+  const TTL = 10 * 60e3, CHUNK = 4, PARALLEL = 3;   // 4 items per call, 3 calls at a time
   const cache = new Map();          // normalized code -> { at, stock: { branch: qty|null } }
   const S = { q: '', onlyOut: false, sort: '', dir: 1, run: 0 };
   let box = null, promoNow = null, rowsNow = [];
@@ -47,19 +47,22 @@
     load();
   }
 
-  // the items not read in the last 10 minutes, 20 per call; the table repaints after each answer
+  // the items not read in the last 10 minutes, in the table's order: small batches (4 items), 3 at a time, and each row
+  // shows as soon as its batch answers (owner, 2026-12-12: "faster, display them one by one")
   async function load() {
     const run = ++S.run;
     const todo = [...new Set(rowsNow.filter(r => !stockOf(r)).map(r => String(r.code).trim()))];
-    let done = 0, failed = 0;
+    let done = 0, failed = 0, next = 0;
     const status = () => { const el = box && box.querySelector('#pbStatus'); if (el) el.textContent = todo.length && done < todo.length ? `reading ${done} of ${todo.length}…` : failed ? `${failed} could not be read — Refresh to try again` : 'up to date'; };
     status();
-    for (let i = 0; i < todo.length; i += CHUNK) {
+    // the server says it reads branch by branch (multi 'none'): one call at a time, so the dashboard is not overloaded
+    const worker = async i => { while (next < todo.length && (i === 0 || !S.slow)) {
       if (run !== S.run || !box || !box.isConnected) return;   // a newer load, or the tab was left
-      const part = todo.slice(i, i + CHUNK);
+      const part = todo.slice(next, next + CHUNK); next += CHUNK;
       try {
         const { data, error } = await sb.functions.invoke('lv-dashboard', { body: { action: 'branch_stock', codes: part } });
         if (error || !data || !data.stock) throw error || new Error('no answer');
+        S.slow = data.multi === 'none';
         const now = Date.now();
         part.forEach(c => {
           const s = data.stock[c];
@@ -71,9 +74,11 @@
           cache.set(key(c), { at: bad.length ? now - TTL + 60e3 : now, stock: clean });
         });
       } catch (e) { console.warn('branch stock', e); failed += part.length; }
-      done += part.length; status(); paint();
-    }
-    status();
+      done += part.length;
+      if (run === S.run) { status(); paint(); }
+    } };
+    await Promise.all(Array.from({ length: PARALLEL }, (_, i) => worker(i)));
+    if (run === S.run) status();
   }
 
   function visible() {
