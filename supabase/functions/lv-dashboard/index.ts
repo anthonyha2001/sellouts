@@ -3212,18 +3212,21 @@ const handle = async (req: Request): Promise<Response> => {
       // null = not in that branch's list; a branch that answered an error (its value is a message, not items) or failed is
       // tried again, then reported in failed[code] — never shown as "not carried" (owner, 2026-12-12)
       const out: Record<string, Record<string, number | null>> = {}, failed: Record<string, string[]> = {};
-      const readOne = async (c: string, b: string): Promise<number | null> => {
-        const d = await dash(`/item-price-checker?${new URLSearchParams({ search: c, year: year(), branches: b })}`) as Record<string, unknown>;
-        const br = ((d.branches as Record<string, unknown>) || {})[b];
-        if (br === undefined || typeof br === 'string') throw new Error(typeof br === 'string' ? br.slice(0, 120) : 'no answer for ' + b);
+      // the item's barcode, from a branch where it was found: a short code ("72091") also matches other items' codes and
+      // barcodes, and a branch's list can be cut before the item itself (owner, 2026-12-12: 72091 is in all 5 branches on
+      // the dashboard, the app showed "—" in two); searched again by its barcode, which only it has
+      const barcodeOf: Record<string, string> = {};
+      const hitQty = (br: unknown, c: string, bc = ''): number | null => {
         const rows = (Object.values(br as Record<string, unknown[]>).flat() as Record<string, unknown>[]);
-        const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
+        const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c)) || (bc ? rows.find(r => String(r.Barcode ?? '').trim() === bc) : undefined);
+        if (hit && !barcodeOf[c] && String(hit.Barcode ?? '').trim()) barcodeOf[c] = String(hit.Barcode).trim();
         return hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
       };
-      const hitQty = (br: unknown, c: string): number | null => {
-        const rows = (Object.values(br as Record<string, unknown[]>).flat() as Record<string, unknown>[]);
-        const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
-        return hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
+      const readOne = async (c: string, b: string, search = c): Promise<number | null> => {
+        const d = await dash(`/item-price-checker?${new URLSearchParams({ search, year: year(), branches: b })}`) as Record<string, unknown>;
+        const br = ((d.branches as Record<string, unknown>) || {})[b];
+        if (br === undefined || typeof br === 'string') throw new Error(typeof br === 'string' ? br.slice(0, 120) : 'no answer for ' + b);
+        return hitQty(br, c, search === c ? '' : search);
       };
       // Faster (owner, 2026-12-12: "it is taking too long"): ONE price check for the 5 branches, when the dashboard takes
       // several branches in one call (tried once: "a,b,c" then repeated branches=; remembered); a branch missing or answering
@@ -3261,6 +3264,12 @@ const handle = async (req: Request): Promise<Response> => {
           out[c] = row;
         }));
       }
+      // still "not found" in a branch while found in another: that branch is searched again by the item's barcode
+      await Promise.all(codes.map(async c => {
+        const bc = barcodeOf[c]; if (!bc || key(bc) === key(c) || !out[c]) return;
+        const miss = BRANCHES.filter(b => out[c][b] === null && !(failed[c] || []).includes(b));
+        await Promise.all(miss.map(async b => { try { const q = await readOne(c, b, bc); if (q !== null) out[c][b] = q; } catch (e) { console.warn('branch stock barcode', c, b, e); } }));
+      }));
       return json({ branches: BRANCHES, stock: out, failed, multi: multiForm });
     }
     if (body.action === 'item_search') {
