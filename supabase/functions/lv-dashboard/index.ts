@@ -3207,22 +3207,30 @@ const handle = async (req: Request): Promise<Response> => {
     if (body.action === 'branch_stock') {
       const codes = [...new Set((Array.isArray(body.codes) ? body.codes : []).map(c => String(c).trim()).filter(Boolean))].slice(0, 25);
       const key = (c: string) => c.replace(/^0+(?=\d)/, '').toUpperCase();
-      const out: Record<string, Record<string, number | null>> = {};
-      for (let i = 0; i < codes.length; i += 4) {
-        await Promise.all(codes.slice(i, i + 4).map(async c => {
+      // null = not in that branch's list; a branch that answered an error (its value is a message, not items) or failed is
+      // tried again, then reported in failed[code] — never shown as "not carried" (owner, 2026-12-12)
+      const out: Record<string, Record<string, number | null>> = {}, failed: Record<string, string[]> = {};
+      const readOne = async (c: string, b: string): Promise<number | null> => {
+        const d = await dash(`/item-price-checker?${new URLSearchParams({ search: c, year: year(), branches: b })}`) as Record<string, unknown>;
+        const br = ((d.branches as Record<string, unknown>) || {})[b];
+        if (br === undefined || typeof br === 'string') throw new Error(typeof br === 'string' ? br.slice(0, 120) : 'no answer for ' + b);
+        const rows = (Object.values(br as Record<string, unknown[]>).flat() as Record<string, unknown>[]);
+        const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
+        return hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
+      };
+      for (let i = 0; i < codes.length; i += 2) {   // 2 items x 5 branches at once: the dashboard answered errors under more load (2026-12-12)
+        await Promise.all(codes.slice(i, i + 2).map(async c => {
           const row: Record<string, number | null> = {};
           await Promise.all(BRANCHES.map(async b => {
-            try {
-              const d = await dash(`/item-price-checker?${new URLSearchParams({ search: c, year: year(), branches: b })}`) as Record<string, unknown>;
-              const rows = (Object.values(((d.branches as Record<string, Record<string, unknown[]>>) || {})[b] || {}).flat() as Record<string, unknown>[]);
-              const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
-              row[b] = hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
-            } catch (e) { console.warn('branch stock', c, b, e); row[b] = null; }
+            for (let t = 0; t < 3; t++) {
+              try { row[b] = await readOne(c, b); return; }
+              catch (e) { if (t === 2) { console.warn('branch stock', c, b, e); row[b] = null; (failed[c] = failed[c] || []).push(b); } else await new Promise(r => setTimeout(r, 400 * (t + 1))); }
+            }
           }));
           out[c] = row;
         }));
       }
-      return json({ branches: BRANCHES, stock: out });
+      return json({ branches: BRANCHES, stock: out, failed });
     }
     if (body.action === 'item_search') {
       const q = String(body.search ?? '').trim();

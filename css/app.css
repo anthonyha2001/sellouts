@@ -1941,6 +1941,7 @@ table.items td.lp-cell{white-space:normal;width:300px;max-width:300px;overflow-w
 .pb-table th.pb-sort{cursor:pointer;user-select:none;}
 .pb-table th.pb-sort:hover{color:var(--pine);}
 .pb-table td.pb-zero{color:var(--brick);font-weight:700;background:var(--brick-tint);}
+.pb-table td.pb-unk{color:var(--gold);font-weight:700;cursor:help;}
 .pb-table tfoot td{border-top:2px solid var(--line);background:var(--paper);}
 .pb-wait{display:inline-block;width:28px;height:8px;border-radius:4px;background:var(--line);animation:pbPulse 1.2s ease-in-out infinite;}
 @keyframes pbPulse{50%{opacity:.35;}}
