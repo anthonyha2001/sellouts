@@ -3254,7 +3254,9 @@ const handle = async (req: Request): Promise<Response> => {
         await Promise.all(codes.slice(i, i + step).map(async c => {
           const row: Record<string, number | null> = {};
           const brs = await many(c);
-          const left = BRANCHES.filter(b => { const v = brs?.[b]; if (v === undefined || v === null || typeof v === 'string') return true; row[b] = hitQty(v, c); return false; });
+          // a "not found" in the combined answer is never trusted on its own (owner, 2026-12-12: "—" on items that are there):
+          // that branch is read again by itself, and only its own answer can say "not carried"
+          const left = BRANCHES.filter(b => { const v = brs?.[b]; if (v === undefined || v === null || typeof v === 'string') return true; const q = hitQty(v, c); if (q === null) return true; row[b] = q; return false; });
           await Promise.all(left.map(b => one(c, b, row)));
           out[c] = row;
         }));
