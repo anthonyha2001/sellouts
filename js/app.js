@@ -975,7 +975,7 @@ let currentPromoId = null;
 let currentRows = [];
 let selectedRowIds = new Set();
 let expandedSupplierRowIds = new Set();
-let promoViewMode = 'table'; // 'table', 'audit', 'results' (owner, 2026-10-06: js/modules/promoresults.js) or 'purchase' (owner, 2026-11-27: js/modules/promopurchase.js)
+let promoViewMode = 'table'; // 'table', 'audit', 'results' (owner, 2026-10-06: js/modules/promoresults.js) 'purchase' (owner, 2026-11-27: js/modules/promopurchase.js) or 'branches' (owner, 2026-12-12: js/modules/promobranches.js)
 let tableSubView = 'rows'; // 'rows' (the editable grid) or 'supplier' (grouped-by-supplier accordion), both inside Table
 let auditSubView = 'cost'; // 'cost' (cost-check table) or 'supplier' (grouped-by-supplier accordion), both inside Audit
 let expandedSupplierGroups = new Set();
@@ -2516,6 +2516,7 @@ async function renderPromoWorkspace() {
           <button class="${promoViewMode === 'audit' ? 'active' : ''}" data-view="audit">${ICONS.audit}Audit</button>
           ${window.PromoResults ? `<button class="${promoViewMode === 'results' ? 'active' : ''}" data-view="results">${svgIcon('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>')}Results</button>` : ''}
           ${window.PromoPurchase ? `<button class="${promoViewMode === 'purchase' ? 'active' : ''}" data-view="purchase">${svgIcon('<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 2-1.6L21 7H6"/>')}Purchase</button>` : ''}
+          ${window.PromoBranches ? `<button class="${promoViewMode === 'branches' ? 'active' : ''}" data-view="branches">${svgIcon('<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>')}Branches</button>` : ''}
         </div>
         <div class="promo-top-btns">
           ${window.ItemPicker && can('promotions.edit') ? `<button type="button" class="btn small ibtn" id="liveAddBtn" title="Pick items by supplier, brand, group, sub-group or section, with a discount"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" style="stroke:currentColor"><path d="M12 5v14M5 12h14"/></svg>Import from the system</button>` : ''}
@@ -2679,6 +2680,14 @@ async function renderPromoWorkspace() {
     const bar = document.getElementById('promoStickyBar'); if (bar) bar.style.display = 'none';
     const pv = document.createElement('div'); pv.id = 'promoPurchaseView'; document.getElementById('promoAuditView').after(pv);
     PromoPurchase.render(pv, promo, currentRows);
+  }
+  // Branches (owner, 2026-12-12): each item's stock in every branch, live from the system (js/modules/promobranches.js)
+  if (promoViewMode === 'branches' && window.PromoBranches) {
+    document.getElementById('promoTableView').style.display = 'none';
+    document.getElementById('promoAuditView').style.display = 'none';
+    const bar = document.getElementById('promoStickyBar'); if (bar) bar.style.display = 'none';
+    const bv = document.createElement('div'); bv.id = 'promoBranchesView'; document.getElementById('promoAuditView').after(bv);
+    PromoBranches.render(bv, promo, currentRows);
   }
   if (promoViewMode === 'table' && tableSubView === 'supplier') wireSupplierGroupEvents('promoTableSupplierView', 'stock');
   if (promoViewMode === 'audit' && auditSubView === 'supplier') wireSupplierGroupEvents('promoAuditSupplierView', 'audit');

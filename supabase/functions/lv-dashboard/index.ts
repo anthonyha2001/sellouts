@@ -3202,6 +3202,28 @@ const handle = async (req: Request): Promise<Response> => {
       }
       return json({ days });
     }
+    // Stock in every branch (owner, 2026-12-12; Promotions › Branches): up to 25 codes, each read in the 5 branches
+    // (the price checker, one branch per call, as item_detail does). { stock: { code: { branch: qty | null } } }
+    if (body.action === 'branch_stock') {
+      const codes = [...new Set((Array.isArray(body.codes) ? body.codes : []).map(c => String(c).trim()).filter(Boolean))].slice(0, 25);
+      const key = (c: string) => c.replace(/^0+(?=\d)/, '').toUpperCase();
+      const out: Record<string, Record<string, number | null>> = {};
+      for (let i = 0; i < codes.length; i += 4) {
+        await Promise.all(codes.slice(i, i + 4).map(async c => {
+          const row: Record<string, number | null> = {};
+          await Promise.all(BRANCHES.map(async b => {
+            try {
+              const d = await dash(`/item-price-checker?${new URLSearchParams({ search: c, year: year(), branches: b })}`) as Record<string, unknown>;
+              const rows = (Object.values(((d.branches as Record<string, Record<string, unknown[]>>) || {})[b] || {}).flat() as Record<string, unknown>[]);
+              const hit = rows.find(r => key(String(r.ItemCode ?? '')) === key(c));
+              row[b] = hit && hit.AvailableQuantity !== null && hit.AvailableQuantity !== undefined ? Number(hit.AvailableQuantity) : null;
+            } catch (e) { console.warn('branch stock', c, b, e); row[b] = null; }
+          }));
+          out[c] = row;
+        }));
+      }
+      return json({ branches: BRANCHES, stock: out });
+    }
     if (body.action === 'item_search') {
       const q = String(body.search ?? '').trim();
       if (q.length < 2) return json({ items: [] });

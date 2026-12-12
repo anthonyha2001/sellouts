@@ -1,0 +1,121 @@
+/* ============================================================
+   Promotions › Branches (owner, 2026-12-12): the stock of each item of the promotion in every branch
+   (Ajaltoun, Mazraat Yachouh, Beit El Kikko, Achrafieh, Zalka) and the total, live from the system
+   (lv-dashboard 'branch_stock': the price checker, one branch per read). Read 20 items at a time, the table
+   fills in as the answers come; kept 10 minutes (Refresh reads again). 0 or less = red; a search box,
+   "Out of stock somewhere" filter, sort by any column, Excel export.
+   Public API: window.PromoBranches = { render(container, promo, rows) }.
+   ============================================================ */
+(function () {
+  const esc = escapeHtml;
+  const BRANCHES = ['Ajaltoun', 'Mazraat Yachouh', 'Beit El Kikko', 'Achrafieh', 'Zalka'];
+  const SHORT = { 'Ajaltoun': 'Ajaltoun', 'Mazraat Yachouh': 'Mazraat Y.', 'Beit El Kikko': 'Beit El Kikko', 'Achrafieh': 'Achrafieh', 'Zalka': 'Zalka' };
+  const TTL = 10 * 60e3, CHUNK = 20;
+  const cache = new Map();          // normalized code -> { at, stock: { branch: qty|null } }
+  const S = { q: '', onlyOut: false, sort: '', dir: 1, run: 0 };
+  let box = null, promoNow = null, rowsNow = [];
+  const key = c => String(c || '').trim().replace(/^0+(?=\d)/, '').toUpperCase();
+  const qty = v => v === null || v === undefined ? null : Math.round(Number(v) * 100) / 100;
+  const fmt = v => v === null ? '—' : v.toLocaleString('en-US');
+  const stockOf = r => { const c = cache.get(key(r.code)); return c && Date.now() - c.at < TTL ? c.stock : null; };
+  const totalOf = s => { if (!s) return null; const v = BRANCHES.map(b => s[b]).filter(x => x !== null && x !== undefined); return v.length ? qty(v.reduce((t, x) => t + x, 0)) : null; };
+  const outSomewhere = s => !!s && BRANCHES.some(b => s[b] !== null && s[b] !== undefined && s[b] <= 0);
+
+  function render(container, promo, rows) {
+    box = container; promoNow = promo; rowsNow = rows.filter(r => String(r.code || '').trim());
+    if (!rowsNow.length) { box.innerHTML = '<div class="card"><p style="margin:0;">No items in this promotion yet.</p></div>'; return; }
+    box.innerHTML = `
+      <div class="card" style="padding:0;">
+        <div class="pr-head">
+          <div><b>Stock by branch</b> <span class="muted-note">· ${rowsNow.length} item${rowsNow.length === 1 ? '' : 's'} · <span id="pbStatus"></span></span><br>
+            <span class="muted-note">Live from the system: the quantity in stock now in each branch. Red = 0 or less. Click a column title to sort.</span></div>
+          <button type="button" class="btn secondary small ibtn" id="pbRefresh">Refresh</button>
+          <button type="button" class="btn secondary small ibtn" id="pbExport">${ICONS.excel}Export to Excel</button>
+        </div>
+        <div class="pb-tools">
+          <input type="search" id="pbSearch" placeholder="Search code, description or supplier…" value="${esc(S.q)}">
+          <label class="pb-only"><input type="checkbox" id="pbOnlyOut" ${S.onlyOut ? 'checked' : ''}> Out of stock in a branch</label>
+        </div>
+        <div class="items-scroll" style="margin:0;border:0;" id="pbTable"></div>
+      </div>`;
+    box.querySelector('#pbSearch').oninput = e => { S.q = e.target.value; paint(); };
+    box.querySelector('#pbOnlyOut').onchange = e => { S.onlyOut = e.target.checked; paint(); };
+    box.querySelector('#pbRefresh').onclick = () => { rowsNow.forEach(r => cache.delete(key(r.code))); load(); };
+    box.querySelector('#pbExport').onclick = exportXlsx;
+    box.querySelector('#pbTable').onclick = e => { const th = e.target.closest('[data-sort]'); if (!th) return; const k = th.dataset.sort; S.dir = S.sort === k ? -S.dir : (k === 'code' || k === 'description' || k === 'supplier' ? 1 : -1); S.sort = k; paint(); };
+    paint();
+    load();
+  }
+
+  // the items not read in the last 10 minutes, 20 per call; the table repaints after each answer
+  async function load() {
+    const run = ++S.run;
+    const todo = [...new Set(rowsNow.filter(r => !stockOf(r)).map(r => String(r.code).trim()))];
+    let done = 0, failed = 0;
+    const status = () => { const el = box && box.querySelector('#pbStatus'); if (el) el.textContent = todo.length && done < todo.length ? `reading ${done} of ${todo.length}…` : failed ? `${failed} could not be read — Refresh to try again` : 'up to date'; };
+    status();
+    for (let i = 0; i < todo.length; i += CHUNK) {
+      if (run !== S.run || !box || !box.isConnected) return;   // a newer load, or the tab was left
+      const part = todo.slice(i, i + CHUNK);
+      try {
+        const { data, error } = await sb.functions.invoke('lv-dashboard', { body: { action: 'branch_stock', codes: part } });
+        if (error || !data || !data.stock) throw error || new Error('no answer');
+        const now = Date.now();
+        part.forEach(c => {
+          const s = data.stock[c];
+          if (!s) { failed++; return; }
+          const clean = {}; BRANCHES.forEach(b => { clean[b] = qty(s[b]); });
+          if (BRANCHES.every(b => clean[b] === null)) failed++;
+          cache.set(key(c), { at: now, stock: clean });
+        });
+      } catch (e) { console.warn('branch stock', e); failed += part.length; }
+      done += part.length; status(); paint();
+    }
+    status();
+  }
+
+  function visible() {
+    const q = S.q.trim().toLowerCase();
+    let list = rowsNow.map((r, i) => ({ r, i, s: stockOf(r) }));
+    if (q) list = list.filter(x => [x.r.code, x.r.description, x.r.supplier].some(v => String(v || '').toLowerCase().includes(q)));
+    if (S.onlyOut) list = list.filter(x => outSomewhere(x.s));
+    if (S.sort) {
+      const val = x => S.sort === 'total' ? totalOf(x.s) : BRANCHES.includes(S.sort) ? (x.s ? x.s[S.sort] : null) : String(x.r[S.sort] || '').toLowerCase();
+      list.sort((a, b) => { const va = val(a), vb = val(b); if (va === null && vb === null) return a.i - b.i; if (va === null) return 1; if (vb === null) return -1; return (va < vb ? -1 : va > vb ? 1 : 0) * S.dir || a.i - b.i; });
+    }
+    return list;
+  }
+  function paint() {
+    const el = box && box.querySelector('#pbTable'); if (!el) return;
+    const list = visible();
+    const arrow = k => S.sort === k ? (S.dir > 0 ? ' ▲' : ' ▼') : '';
+    const th = (k, label, num) => `<th class="${num ? 'num ' : ''}pb-sort" data-sort="${esc(k)}">${esc(label)}${arrow(k)}</th>`;
+    const cell = v => v === undefined ? '<td class="num"><span class="pb-wait"></span></td>' : `<td class="num ${v !== null && v <= 0 ? 'pb-zero' : ''}">${fmt(v)}</td>`;
+    // the totals of what is shown, per branch
+    const sums = BRANCHES.map(b => list.reduce((t, x) => t + (x.s && x.s[b] !== null ? x.s[b] : 0), 0));
+    el.innerHTML = `<table class="items pb-table">
+      <thead><tr><th>#</th>${th('code', 'Code')}${th('description', 'Description')}${th('supplier', 'Supplier')}${BRANCHES.map(b => th(b, SHORT[b], true)).join('')}${th('total', 'Total', true)}</tr></thead>
+      <tbody>${list.map(({ r, i, s }) => `<tr>
+        <td class="muted-note">${i + 1}</td><td class="mono">${esc(r.code || '')}</td><td>${esc(r.description || '')}</td><td>${esc(r.supplier || '')}</td>
+        ${BRANCHES.map(b => cell(s ? s[b] : undefined)).join('')}
+        ${s ? `<td class="num"><b>${fmt(totalOf(s))}</b></td>` : '<td class="num"><span class="pb-wait"></span></td>'}</tr>`).join('')
+        || '<tr><td colspan="10" class="empty-note">No item matches.</td></tr>'}</tbody>
+      ${list.length > 1 ? `<tfoot><tr class="pb-tot"><td colspan="4"><b>Total of the ${list.length} shown</b></td>${sums.map(v => `<td class="num"><b>${fmt(qty(v))}</b></td>`).join('')}<td class="num"><b>${fmt(qty(sums.reduce((t, v) => t + v, 0)))}</b></td></tr></tfoot>` : ''}
+    </table>`;
+  }
+
+  function exportXlsx() {
+    const promo = promoNow, list = visible();
+    const aoa = [[`${promo.name || 'Promotion'} — stock by branch · ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`], [],
+      ['Code', 'Description', 'Supplier', ...BRANCHES, 'Total']];
+    list.forEach(({ r, s }) => aoa.push([String(r.code || ''), r.description || '', r.supplier || '', ...BRANCHES.map(b => s && s[b] !== null ? s[b] : ''), s ? (totalOf(s) ?? '') : '']));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    for (let i = 3; i < aoa.length; i++) { const ref = XLSX.utils.encode_cell({ r: i, c: 0 }); if (ws[ref]) { ws[ref].t = 's'; ws[ref].v = String(ws[ref].v); ws[ref].z = '@'; } }
+    ws['!cols'] = [{ wch: 12 }, { wch: 40 }, { wch: 22 }, ...BRANCHES.map(() => ({ wch: 13 })), { wch: 10 }];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Branches');
+    XLSX.writeFile(wb, `${(promo.name || 'promotion').replace(/[^\w-]+/g, '-')}-branches.xlsx`);
+    logActivity('promotions', 'branches_export', { type: 'promotion', id: promo.id }, `Exported the stock by branch of ${promo.name}`);
+  }
+
+  window.PromoBranches = { render };
+})();

@@ -1932,6 +1932,19 @@ table.items td.lp-cell{white-space:normal;width:300px;max-width:300px;overflow-w
 .pr-sort.on{color:var(--pine);text-decoration:underline;}
 .pr-sup{font-size:11.5px;color:var(--ink-soft);}
 /* Promotions › Purchase (owner, 2026-11-27) */
+/* Promotions › Branches (owner, 2026-12-12): stock in every branch */
+.pb-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:0 18px 12px;}
+.pb-tools input[type=search]{flex:1 1 260px;max-width:380px;}
+.pb-only{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;cursor:pointer;}
+.pb-only input{width:auto;}
+.pb-table td.num,.pb-table th.num{text-align:right;font-family:var(--font-mono);}
+.pb-table th.pb-sort{cursor:pointer;user-select:none;}
+.pb-table th.pb-sort:hover{color:var(--pine);}
+.pb-table td.pb-zero{color:var(--brick);font-weight:700;background:var(--brick-tint);}
+.pb-table tfoot td{border-top:2px solid var(--line);background:var(--paper);}
+.pb-wait{display:inline-block;width:28px;height:8px;border-radius:4px;background:var(--line);animation:pbPulse 1.2s ease-in-out infinite;}
+@keyframes pbPulse{50%{opacity:.35;}}
+@media (prefers-reduced-motion: reduce){.pb-wait{animation:none;}}
 .pp-table td{vertical-align:middle;}
 .pp-table td.num,.pp-table th.num{text-align:right;font-family:var(--font-mono);}
 .pp-sub{font-size:11.5px;color:var(--ink-soft);font-weight:400;}
